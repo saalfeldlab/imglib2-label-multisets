@@ -836,15 +836,13 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 		throw new UnsupportedOperationException();
 	}
 
-	/**
-	 * Given a {@code source} LabelMultisetType, copy the single element that it currently refers to.
-	 * <p>
-	 * If {@code source.img} is not null, then only the specific element currently referenced is copied into the result.
-	 * Otherwise, the {@code source} is a "variable" instance, whose access holds only that one element, and is copied as is.
-	 *
-	 * @param source the type to copy the current element of
-	 * @return the single-element copy of the current element that {@code source} refers to
-	 */
+	/// Given a `source` LabelMultisetType, copy the single element that it currently refers to.
+	///
+	/// If `source.img` is not null, then only the specific element currently referenced is copied into the result.
+	/// Otherwise, the `source` is a "variable" instance, whose access holds only that one element, and is copied as is.
+	///
+	/// @param source the type to copy the current element of
+	/// @return the single-element copy of the current element that `source` refers to
 	private static VolatileLabelMultisetArray copySingleElement(final LabelMultisetType source) {
 
 		if (source.img != null)
@@ -882,16 +880,14 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 				typeAsVariable.access.argMaxCopy());
 	}
 
-	/**
-	 * For a provided LabelMultisetType that is backed by a non-null {@link #img}, return a new access
-	 * that copies the entries and argMax for the current position in the
-	 * {@link #img} that the provided {@code typeAsImgView} is backed by.
-	 * <p>
-	 * More explicitly, this will NOT copy the entire backing img, just the relevant data for the current position.
-	 *
-	 * @param typeAsImgView the image view to copy from
-	 * @return the new access, equivalent to a "variable" instance of the provided image view instance
-	 */
+	/// For a provided LabelMultisetType that is backed by a non-null [#img], return a new access
+	/// that copies the entries and argMax for the current position in the
+	/// [#img] that the provided `typeAsImgView` is backed by.
+	///
+	/// More explicitly, this will NOT copy the entire backing img, just the relevant data for the current position.
+	///
+	/// @param typeAsImgView the image view to copy from
+	/// @return the new access, equivalent to a "variable" instance of the provided image view instance
 	private static VolatileLabelMultisetArray copySingleElementFromImg(LabelMultisetType typeAsImgView) {
 
 		/* argmax max be different than the "calculated" argmax of the entries in cases where the entries

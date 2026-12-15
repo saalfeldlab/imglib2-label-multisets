@@ -118,28 +118,24 @@ public class LabelUtils {
 		return new LabelMultisetType(new LabelMultisetEntry(Label.OUTSIDE, count));
 	}
 
-	/**
-	 * Deserialize a {@link VolatileLabelMultisetArray} from a byte array with a known number of elements.
-	 * <p>
-	 * Empty elements will return an argmax of {@link Label#INVALID}.
-	 *
-	 * @param bytes to deserialize into {@link VolatileLabelMultisetArray}
-	 * @param numElements number of the elements in the resulting array
-	 */
+	/// Deserialize a [VolatileLabelMultisetArray] from a byte array with a known number of elements.
+	///
+	/// Empty elements will return an argmax of [Label#INVALID].
+	///
+	/// @param bytes to deserialize into [VolatileLabelMultisetArray]
+	/// @param numElements number of the elements in the resulting array
 	public static VolatileLabelMultisetArray fromBytes(final byte[] bytes, final int numElements) {
 
 		return fromBytes(bytes, numElements, Label.INVALID);
 	}
 
-	/**
-	 * Deserialize a {@link VolatileLabelMultisetArray} from a byte array with a known number of elements.
-	 * <p>
-	 * Empty elements will return an argmax of {@code emptyArgMax}.
-	 *
-	 * @param bytes to deserialize into {@link VolatileLabelMultisetArray}
-	 * @param numElements number of the elements in the resulting array
-	 * @param emptyArgMax the argMax of a pixel whose list has no entries
-	 */
+	/// Deserialize a [VolatileLabelMultisetArray] from a byte array with a known number of elements.
+	///
+	/// Empty elements will return an argmax of `emptyArgMax`.
+	///
+	/// @param bytes to deserialize into [VolatileLabelMultisetArray]
+	/// @param numElements number of the elements in the resulting array
+	/// @param emptyArgMax the argMax of a pixel whose list has no entries
 	public static VolatileLabelMultisetArray fromBytes(final byte[] bytes, final int numElements, final long emptyArgMax) {
 
 		final ByteBuffer bb = ByteBuffer.wrap(bytes);

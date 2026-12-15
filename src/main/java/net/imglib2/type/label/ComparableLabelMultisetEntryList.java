@@ -31,16 +31,13 @@ class ComparableLabelMultisetEntryList extends LabelMultisetEntryList implements
 		return ref;
 	}
 
-	/**
-	 * Compare {@code this } to {@code o }, results as described in
-	 * <p>
-	 *     {@link #compareWithRefs(LabelMultisetEntryList, LabelMultisetEntryList, LabelMultisetEntry, LabelMultisetEntry)}
-	 * <p>
-	 *     For more allocation control, provide your own references and call
-	 *     {@link #compareWithRefs(LabelMultisetEntryList, LabelMultisetEntryList, LabelMultisetEntry, LabelMultisetEntry)}.
-	 * <p>
-	 *     This method is not thread-safe over the same instance.
-	 * */
+	/// Compare `this` to `o`, results as described in
+	/// [#compareWithRefs(LabelMultisetEntryList, LabelMultisetEntryList, LabelMultisetEntry, LabelMultisetEntry)]
+	///
+	/// For more allocation control, provide your own references and call
+	/// [#compareWithRefs(LabelMultisetEntryList, LabelMultisetEntryList, LabelMultisetEntry, LabelMultisetEntry)].
+	///
+	/// This method is not thread-safe over the same instance.
 	@Override public int compareTo(LabelMultisetEntryList o) {
 
 		return compareWithRefs(this, o, ref, refTwo);
