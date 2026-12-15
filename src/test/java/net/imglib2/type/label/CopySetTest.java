@@ -4,8 +4,14 @@ import net.imglib2.img.array.ArrayImg;
 import net.imglib2.img.array.ArrayRandomAccess;
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
 import static net.imglib2.type.label.ArgMaxTest.EMPTY;
@@ -369,5 +375,158 @@ public class CopySetTest {
 				assertEquals(name, expected, describe(source));
 			});
 		}
+	}
+
+	@Test
+	public void setOnImgWithTheValueAlreadyThereKeepsTheListData() {
+
+		final VolatileLabelMultisetArray access = LabelUtils.fromBytes(serialize(PIXELS), PIXELS.length, Label.BACKGROUND);
+		final ArrayImg<LabelMultisetType, VolatileLabelMultisetArray> img = imgOf(access);
+		final String[] expected = describeEach(img);
+		final long usedSize = access.getListDataUsedSizeInBytes();
+
+		final ArrayRandomAccess<LabelMultisetType> imgRa = img.randomAccess();
+		for (int i = 0; i < PIXELS.length; i++)
+			imgRa.setPositionAndGet(i).set(lmtAsVariable(PIXELS[i], Label.BACKGROUND));
+
+		assertArrayEquals(expected, describeEach(img));
+		assertEquals(usedSize, access.getListDataUsedSizeInBytes());
+	}
+
+	@Test
+	public void setOnImgOfNeighboringPixelsWithOneValueAppendsItOnce() {
+
+		final long[][] pixels = {{3, 1}, {4, 1}, {5, 1}, {6, 1}, {7, 1}};
+		final VolatileLabelMultisetArray access = LabelUtils.fromBytes(serialize(pixels), pixels.length, Label.BACKGROUND);
+		final ArrayImg<LabelMultisetType, VolatileLabelMultisetArray> img = imgOf(access);
+		final LabelMultisetType value = lmtAsVariable(new long[]{9, 2, 10, 1}, Label.BACKGROUND);
+
+		final ArrayRandomAccess<LabelMultisetType> imgRa = img.randomAccess();
+		imgRa.setPositionAndGet(0).set(value);
+		final long usedSizeAfterFirst = access.getListDataUsedSizeInBytes();
+		for (int i = 1; i < 4; i++)
+			imgRa.setPositionAndGet(i).set(value);
+
+		assertEquals(usedSizeAfterFirst, access.getListDataUsedSizeInBytes());
+		final String[] expected = {describe(value), describe(value), describe(value), describe(value), "argMax=7: 7x1"};
+		assertArrayEquals(expected, describeEach(img));
+		assertArrayEquals(expected, describeEachAfterSerializing(img, Label.BACKGROUND));
+	}
+
+	@Test
+	public void setOnImgOfAlternatingValuesFromSeparateTypesAppendsEachOnce() {
+
+		final long[][] pixels = {{3, 1}, {4, 1}, {5, 1}, {6, 1}, {7, 1}, {8, 1}};
+		final VolatileLabelMultisetArray access = LabelUtils.fromBytes(serialize(pixels), pixels.length, Label.BACKGROUND);
+		final ArrayImg<LabelMultisetType, VolatileLabelMultisetArray> img = imgOf(access);
+		final LabelMultisetType first = lmtAsVariable(new long[]{9, 2, 10, 1}, Label.BACKGROUND);
+		final LabelMultisetType second = lmtAsVariable(new long[]{11, 3}, Label.BACKGROUND);
+
+		/* `getAt` makes a new type each time, so only the access can remember the appended lists */
+		img.getAt(0).set(first);
+		img.getAt(1).set(second);
+		final long usedSizeAfterBoth = access.getListDataUsedSizeInBytes();
+		for (int i = 2; i < pixels.length; i++)
+			img.getAt(i).set(i % 2 == 0 ? first : second);
+
+		assertEquals(usedSizeAfterBoth, access.getListDataUsedSizeInBytes());
+		final String[] expected = new String[pixels.length];
+		for (int i = 0; i < pixels.length; i++)
+			expected[i] = describe(i % 2 == 0 ? first : second);
+		assertArrayEquals(expected, describeEach(img));
+		assertArrayEquals(expected, describeEachAfterSerializing(img, Label.BACKGROUND));
+	}
+
+	@Test
+	public void setOnImgFromConcurrentThreadsOnSeparatePixelsAppendsEachValueOnce() throws Exception {
+
+		final int numPixels = 20_000;
+		final int numThreads = 8;
+		final long[][] values = {{9, 2, 10, 1}, {11, 3}, {12, 1, 13, 1, 14, 1}, {15, 4}, {16, 1}};
+		final long[][] pixels = new long[numPixels][];
+		Arrays.fill(pixels, new long[]{1, 1});
+
+		final ExecutorService threads = Executors.newFixedThreadPool(numThreads);
+		try {
+			for (int repetition = 0; repetition < 20; repetition++) {
+				final VolatileLabelMultisetArray access = LabelUtils.fromBytes(serialize(pixels), numPixels, Label.BACKGROUND);
+				final ArrayImg<LabelMultisetType, VolatileLabelMultisetArray> img = imgOf(access);
+				final long usedSizeBefore = access.getListDataUsedSizeInBytes();
+
+				final List<Future<?>> writes = new ArrayList<>();
+				for (int thread = 0; thread < numThreads; thread++) {
+					final int first = thread;
+					writes.add(threads.submit(() -> {
+						final ArrayRandomAccess<LabelMultisetType> imgRa = img.randomAccess();
+						for (int i = first; i < numPixels; i += numThreads)
+							imgRa.setPositionAndGet(i).set(lmtAsVariable(values[i % values.length], Label.BACKGROUND));
+					}));
+				}
+				for (final Future<?> write : writes)
+					write.get();
+
+				long listSizes = 0;
+				for (final long[] value : values)
+					listSizes += lmtAsVariable(value, Label.BACKGROUND).labelMultisetEntries().getSizeInBytes();
+				assertEquals(usedSizeBefore + listSizes, access.getListDataUsedSizeInBytes());
+				final ArrayRandomAccess<LabelMultisetType> imgRa = img.randomAccess();
+				for (int i = 0; i < numPixels; i++)
+					assertEquals("pixel " + i, describe(lmtAsVariable(values[i % values.length], Label.BACKGROUND)), describe(imgRa.setPositionAndGet(i)));
+			}
+		} finally {
+			threads.shutdown();
+		}
+	}
+
+	@Test
+	public void setOnImgOfOnePixelSharingTheAppendedListLeavesTheOthersAlone() {
+
+		final long[][] pixels = {{3, 1}, {4, 1}, {5, 1}};
+		final ArrayImg<LabelMultisetType, VolatileLabelMultisetArray> img = imgOf(pixels, Label.BACKGROUND);
+		final LabelMultisetType shared = lmtAsVariable(new long[]{9, 2}, Label.BACKGROUND);
+
+		final ArrayRandomAccess<LabelMultisetType> imgRa = img.randomAccess();
+		for (int i = 0; i < 3; i++)
+			imgRa.setPositionAndGet(i).set(shared);
+		imgRa.setPositionAndGet(1).set(lmtAsVariable(new long[]{4, 1}, Label.BACKGROUND));
+
+		assertArrayEquals(new String[]{describe(shared), "argMax=4: 4x1", describe(shared)}, describeEach(img));
+	}
+
+	@Test
+	public void editOnImgOfAPixelSharingItsListLeavesTheOthersAlone() {
+
+		final long[][] pixels = {{7, 2}, {7, 2}, {7, 2}};
+		final ArrayImg<LabelMultisetType, VolatileLabelMultisetArray> img = imgOf(pixels, Label.BACKGROUND);
+		final String unchanged = describe(img.getAt(0));
+		final Map<String, Consumer<LabelMultisetType>> edits = new LinkedHashMap<>();
+		edits.put("add", lmt -> lmt.add(9, 5));
+		edits.put("addAll", lmt -> lmt.addAll(list(new long[]{9, 5})));
+		edits.put("set", lmt -> lmt.set(9, 5));
+		edits.put("setAll", lmt -> lmt.set(list(new long[]{9, 5})));
+		edits.put("clear", LabelMultisetType::clear);
+
+		for (final Map.Entry<String, Consumer<LabelMultisetType>> edit : edits.entrySet()) {
+			final ArrayImg<LabelMultisetType, VolatileLabelMultisetArray> fresh = imgOf(pixels, Label.BACKGROUND);
+			edit.getValue().accept(fresh.getAt(1));
+			assertEquals(edit.getKey(), unchanged, describe(fresh.getAt(0)));
+			assertEquals(edit.getKey(), unchanged, describe(fresh.getAt(2)));
+		}
+	}
+
+	@Test
+	public void editOnImgThatGrowsAListLeavesTheNextListAlone() {
+
+		final long[][] pixels = {{10, 1}, {20, 1}, {30, 1}};
+		final ArrayImg<LabelMultisetType, VolatileLabelMultisetArray> img = imgOf(pixels, Label.BACKGROUND);
+		final String[] expected = describeEach(img);
+		expected[0] = "argMax=10: 10x1 11x1 12x1";
+
+		final LabelMultisetType first = img.getAt(0);
+		first.add(11, 1);
+		first.add(12, 1);
+
+		assertArrayEquals(expected, describeEach(img));
+		assertArrayEquals(expected, describeEachAfterSerializing(img, Label.BACKGROUND));
 	}
 }

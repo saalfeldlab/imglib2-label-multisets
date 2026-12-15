@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> implements IntegerType<LabelMultisetType> {
@@ -35,8 +36,6 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 	private final LabelMultisetEntryList entries;
 
 	private final Set<Entry<Label>> entrySet;
-
-	private LabelMultisetEntry reference = null;
 
 	// this is the constructor if you want it to read from an array
 	public LabelMultisetType(final NativeImg<?, VolatileLabelMultisetArray> img) {
@@ -74,78 +73,103 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 		this(img, access, 0);
 	}
 
-	private LabelMultisetType(final NativeImg<?, VolatileLabelMultisetArray> img, final VolatileLabelMultisetArray access, final int idx) {
+	private static class LocalRefLabelMultisetEntryList extends LabelMultisetEntryList {
 
-		this.entries = new LabelMultisetEntryList() {
-			@Override
-			public LabelMultisetEntry createRef() {
-				if (reference == null) {
-					return super.createRef();
-				} else return reference;
-			}
+		/** A bit arbitrary, but we store up to 3 local reusable refs. This is based on expected usage.
+		 * One for the entries iteration itself,
+		 * Two for adding elements to an image. */
+		private LabelMultisetEntry firstSpareRef;
 
-			@Override
-			public void releaseRef(LabelMultisetEntry ref) {
-				if (reference != ref) {
-					super.releaseRef(ref);
+		private LabelMultisetEntry secondSpareRef;
+
+		private LabelMultisetEntry thirdSpareRef;
+
+		@Override
+		public LabelMultisetEntry createRef() {
+
+			final LabelMultisetEntry ref;
+			if (firstSpareRef != null) {
+				ref = firstSpareRef;
+				firstSpareRef = null;
+			} else if (secondSpareRef != null) {
+				ref = secondSpareRef;
+				secondSpareRef = null;
+			} else if (thirdSpareRef != null) {
+				ref = thirdSpareRef;
+				thirdSpareRef = null;
+			} else
+				ref = super.createRef();
+			return ref;
+		}
+
+		@Override
+		public void releaseRef(final LabelMultisetEntry ref) {
+
+			if (firstSpareRef == null)
+				firstSpareRef = ref;
+			else if (secondSpareRef == null)
+				secondSpareRef = ref;
+			else if (thirdSpareRef == null)
+				thirdSpareRef = ref;
+		}
+
+		@Override
+		public RefIterator<LabelMultisetEntry> iterator() {
+
+			return new RefIterator<LabelMultisetEntry>() {
+
+				private LabelMultisetEntry ref = createRef();
+
+				private int i = 0;
+
+				@Override
+				public boolean hasNext() {
+
+					if (i < size())
+						return true;
+					else {
+						release();
+						return false;
+					}
 				}
-			}
 
-			@Override
-			public RefIterator<LabelMultisetEntry> iterator() {
+				@Override
+				public LabelMultisetEntry next() {
 
-				return new RefIterator<LabelMultisetEntry>() {
+					return get(i++, ref);
+				}
 
-					private LabelMultisetEntry ref = reference != null ? reference : createRef();
+				@Override
+				public void release() {
 
-					private int i = 0;
-
-					@Override
-					public boolean hasNext() {
-
-						if (i < size())
-							return true;
-						else {
-							release();
-							return false;
-						}
+					if (ref != null) {
+						releaseRef(ref);
+						ref = null;
 					}
+				}
 
-					@Override
-					public LabelMultisetEntry next() {
+				@Override
+				public void reset() {
 
-						return get(i++, ref);
-					}
+					if (ref == null)
+						ref = createRef();
+					i = 0;
+				}
+			};
+		}
+	}
 
-					@Override
-					public void release() {
+	private static class LocalRefAbstractSet extends AbstractSet<Entry<Label>> {
 
-						if (reference == null && ref != null) {
-							releaseRef(ref);
-							ref = null;
-						}
-					}
+		private final LabelMultisetEntryList entries;
 
-					@Override
-					public void reset() {
+		private final RefIterator<Entry<Label>> iterator;
 
-						if (reference == null && ref == null)
-							ref = createRef();
-						i = 0;
-					}
-				};
-			}
-		};
+		LocalRefAbstractSet(final LabelMultisetEntryList entries) {
 
-		this.img = img;
-		this.access = access;
-		this.i.set(idx);
-
-		this.entrySet = new AbstractSet<Entry<Label>>() {
-
-			private final RefIterator<Entry<Label>> iterator = new RefIterator<Entry<Label>>() {
-
-				private final RefIterator<LabelMultisetEntry> it = entries.iterator();
+			this.entries = entries;
+			final RefIterator<LabelMultisetEntry> it = entries.iterator();
+			this.iterator = new RefIterator<Entry<Label>>() {
 
 				@Override
 				public boolean hasNext() {
@@ -159,12 +183,10 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 					return it.next();
 				}
 
-
 				@Override
 				public void release() {
-					if (reference == null) {
-						it.release();
-					}
+
+					it.release();
 				}
 
 				@Override
@@ -173,26 +195,36 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 					it.reset();
 				}
 			};
+		}
 
-			@Override
-			public RefIterator<Entry<Label>> iterator() {
+		@Override
+		public RefIterator<Entry<Label>> iterator() {
 
-				iterator.reset();
-				return iterator;
-			}
+			iterator.reset();
+			return iterator;
+		}
 
-			@Override
-			public int size() {
+		@Override
+		public int size() {
 
-				return entries.size();
-			}
+			return entries.size();
+		}
 
-			@Override
-			public Stream<Entry<Label>> parallelStream() {
+		@Override
+		public Stream<Entry<Label>> parallelStream() {
 
-				throw new UnsupportedOperationException("Streams are not compatible with " + getClass().getName() + " because its iterator reuses the same reference.");
-			}
-		};
+			throw new UnsupportedOperationException("Streams are not compatible with " + getClass().getName() + " because its iterator reuses the same reference.");
+		}
+	}
+
+	private LabelMultisetType(final NativeImg<?, VolatileLabelMultisetArray> img, final VolatileLabelMultisetArray access, final int idx) {
+
+		this.entries = new LocalRefLabelMultisetEntryList();
+		this.img = img;
+		this.access = access;
+		this.i.set(idx);
+
+		this.entrySet = new LocalRefAbstractSet(entries);
 		if (this.access != null) {
 			updateEntriesLocation();
 		}
@@ -205,6 +237,9 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 
 	public void add(LabelMultisetEntry entry) {
 
+		if (imgModified(variable -> variable.add(entry)))
+			return;
+
 		final Label label = entry.id;
 		final LabelMultisetEntryList entryList = labelMultisetEntries();
 		entryList.add(entry);
@@ -212,11 +247,23 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 		final long argMax = argMax();
 		final long id = label.id();
 		if (id == argMax) return;
-		if (entryList.size() == 1 || count(id) > count(argMax))
+		if (entryList.size() == 1) {
+			updateArgMax(id);
+			return;
+		}
+
+		final int idCount = count(id);
+		final int argMaxCount = count(argMax);
+		if (idCount > argMaxCount)
+			updateArgMax(id);
+		else if (idCount == argMaxCount && Long.compareUnsigned(id, argMax) < 0)
 			updateArgMax(id);
 	}
 
 	public void addAll(Collection<? extends LabelMultisetEntry> entries) {
+
+		if (imgModified(variable -> variable.addAll(entries)))
+			return;
 
 		labelMultisetEntries().addAll(entries);
 		updateArgMax();
@@ -224,11 +271,17 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 
 	public void set(final long id, final int count) {
 
+		if (imgModified(variable -> variable.set(id, count)))
+			return;
+
 		labelMultisetEntries().clear();
 		add(id, count);
 	}
 
 	public void set(Collection<? extends LabelMultisetEntry> entries) {
+
+		if (imgModified(variable -> variable.set(entries)))
+			return;
 
 		labelMultisetEntries().clear();
 		addAll(entries);
@@ -236,8 +289,34 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 
 	public void clear() {
 
+		if (imgModified(LabelMultisetType::clear))
+			return;
+
 		labelMultisetEntries().clear();
 		updateArgMax();
+	}
+
+	/** If modifying a {@link LabelMultisetType} backed by an img, modify it only via `set`, not incrementally.
+	 *
+	 * @param mutator operation to apply to the img backed type
+	 * @return true if backed by an image, false otherwise.
+	 */
+	private boolean imgModified(final Consumer<LabelMultisetType> mutator) {
+		if (img != null) {
+			mutateCopyAndSet(mutator);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * It's not safe to directly modify the image, so we need to modify a copy and set it on the image.
+	 * */
+	private void mutateCopyAndSet(final Consumer<LabelMultisetType> mutator) {
+
+		LabelMultisetType mutableCopy = copy();
+		mutator.accept(mutableCopy);
+		set(mutableCopy);
 	}
 
 	@Override
@@ -279,13 +358,11 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 		if (c == this)
 			return;
 
-		final VolatileLabelMultisetArray singleElementCopy = copySingleElement(c);
-
 		if (img != null) {
-			addElementToImg(singleElementCopy);
+			addElementToImg(c);
 		} else {
 			i.set(0);
-			access = singleElementCopy;
+			access = copySingleElement(c);
 		}
 		updateEntriesLocation();
 	}
@@ -295,28 +372,18 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 	 * to a list equivalent to the type we are copying. To ensure we have the right size, we append the new list to
 	 * the end, which may require growing the list. In that case,we also need to updat the `listDataUsedSizeInBytes`.
 	 *
-	 * TODO: this should be cleaner, more internal, and more systematic, but this is a first pass to address this.
-	 *
-	 * @param singleElementAccess
+	 * @param source
 	 */
-	private void addElementToImg(VolatileLabelMultisetArray singleElementAccess) {
+	private void addElementToImg(final LabelMultisetType source) {
 
-
-		final LabelMultisetEntryList copiedEntries = new LabelMultisetEntryList();
-		singleElementAccess.getValue(0, copiedEntries);
-
-		/* handle the case when the used size in bytes is 0 or -1  */
-		final long usedSize = access.getListDataUsedSizeInBytes();
-		final LongMappedAccessData listData = access.getListData();
-		final long offset = Math.max(usedSize < 0 ? listData.size() : usedSize, Integer.BYTES);
-		final LabelMultisetEntryList appended = new LabelMultisetEntryList();
-
-		/* the list grows `listData` itself, only when it runs out of room */
-		appended.createListAt(listData, offset);
-		appended.addAll(copiedEntries);
-		access.getCurrentStorageArray()[i.get()] = Math.toIntExact(offset);
-		access.setListDataUsedSizeInBytes(offset + appended.getSizeInBytes());
-		access.setArgMax(i.get(), singleElementAccess.argMax(0));
+		final LabelMultisetEntry sourceRef = entries.createRef();
+		final LabelMultisetEntry existingRef = entries.createRef();
+		try {
+			access.setValue(i.get(), source.labelMultisetEntries(), source.argMax(), sourceRef, entries, existingRef);
+		} finally {
+			entries.releaseRef(existingRef);
+			entries.releaseRef(sourceRef);
+		}
 	}
 
 	@Override
@@ -444,7 +511,6 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 	}
 
 	public Set<Entry<Label>> entrySetWithRef(LabelMultisetEntry ref) {
-		reference = ref;
 		return entrySet();
 	}
 
@@ -693,9 +759,7 @@ public class LabelMultisetType extends AbstractNativeType<LabelMultisetType> imp
 		final int countCompare = Long.compare(count(ours), count(theirs));
 		if (countCompare != 0) return countCompare;
 
-		final ComparableLabelMultisetEntryList thisComparable = new ComparableLabelMultisetEntryList(labelMultisetEntries());
-		final ComparableLabelMultisetEntryList otherComparable = new ComparableLabelMultisetEntryList(arg0.labelMultisetEntries());
-		return thisComparable.compareTo(otherComparable);
+		return LabelMultisetEntryList.compare(labelMultisetEntries(), arg0.labelMultisetEntries());
 	}
 
 	@Override
