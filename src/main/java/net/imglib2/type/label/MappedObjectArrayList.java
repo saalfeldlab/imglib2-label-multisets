@@ -1,11 +1,12 @@
 package net.imglib2.type.label;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.AbstractList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.ListIterator;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.stream.Stream;
 
 // TOOD: make unmodifiable version
@@ -27,7 +28,32 @@ public class MappedObjectArrayList<O extends MappedObject<O, T>, T extends Mappe
 
   private int size;
 
-  private final ConcurrentLinkedQueue<O> tmpObjRefs = new ConcurrentLinkedQueue<>();
+  private static final VarHandle REUSABLE_REF_1;
+  private static final VarHandle REUSABLE_REF_2;
+
+  static {
+	/* feels unnecessarily complex, but the intention is to reduce the allocation per list.
+	* The old implementation use ConcurrentLinkedQueue which allocated the queue itself on construction,
+	* and a new node on each `releaseRef`.
+	*
+	* An alternative to that, and to this, is to use `AtomicReference`. That's basically what we are doing here manually,
+	* but without the additional AtomicReference allocations at construction per list.
+	*
+	* so this is a bit involved, but is minimal allocation while retaining atomic reuse of references.
+	*
+	* It can only hold up to 2 reusable references per list, but I think if more than that is required,
+	* a more purpose build reference reuse strategy would be appropriate. This is useful for naive reuse. */
+	try {
+	  final MethodHandles.Lookup lookup = MethodHandles.lookup();
+	  REUSABLE_REF_1 = lookup.findVarHandle(MappedObjectArrayList.class, "reusableRef1", MappedObject.class);
+	  REUSABLE_REF_2 = lookup.findVarHandle(MappedObjectArrayList.class, "reusableRef2", MappedObject.class);
+	} catch (final ReflectiveOperationException e) {
+	  throw new ExceptionInInitializerError(e);
+	}
+  }
+
+  private volatile O reusableRef1;
+  private volatile O reusableRef2;
 
   public MappedObjectArrayList(final O type) {
 
@@ -36,7 +62,7 @@ public class MappedObjectArrayList<O extends MappedObject<O, T>, T extends Mappe
 
   public MappedObjectArrayList(final O type, final int capacity) {
 
-	this(type, type.storageFactory.createStorage(ByteUtils.INT_SIZE + capacity * type.getSizeInBytes()), 0);
+	this(type, type.storageFactory.createStorage(Integer.BYTES + capacity * type.getSizeInBytes()), 0);
   }
 
   protected MappedObjectArrayList(final O type, final MappedAccessData<T> data, final long baseOffset) {
@@ -55,7 +81,7 @@ public class MappedObjectArrayList<O extends MappedObject<O, T>, T extends Mappe
 
 	this.data = data;
 	this.baseOffset = baseOffset;
-	this.elementBaseOffset = baseOffset + ByteUtils.INT_SIZE;
+	this.elementBaseOffset = baseOffset + Integer.BYTES;
 	data.updateAccess(access, baseOffset);
 	if (baseOffset < data.size())
 		size = access.getInt(0);
@@ -88,8 +114,14 @@ public class MappedObjectArrayList<O extends MappedObject<O, T>, T extends Mappe
   @Override
   public O createRef() {
 
-	final O obj = tmpObjRefs.poll();
-	return obj == null ? type.createRef() : obj;
+	@SuppressWarnings("unchecked")
+	O ref = (O) REUSABLE_REF_1.getAndSet(this, (MappedObject<?, ?>)null);
+	if (ref == null) {
+	  @SuppressWarnings("unchecked")
+	  final O secondRef = (O) REUSABLE_REF_2.getAndSet(this, (MappedObject<?, ?>)null);
+	  ref = secondRef;
+	}
+	return ref == null ? type.createRef() : ref;
   }
 
   private O createRefAt(final int index) {
@@ -107,7 +139,8 @@ public class MappedObjectArrayList<O extends MappedObject<O, T>, T extends Mappe
   @Override
   public void releaseRef(final O ref) {
 
-	tmpObjRefs.add(ref);
+	if (!REUSABLE_REF_1.compareAndSet(this, (MappedObject<?, ?>)null, ref))
+	  REUSABLE_REF_2.compareAndSet(this, (MappedObject<?, ?>)null, ref);
   }
 
   private int elementSizeInBytes() {
@@ -129,7 +162,7 @@ public class MappedObjectArrayList<O extends MappedObject<O, T>, T extends Mappe
 
   public long getSizeInBytes() {
 
-	return ByteUtils.INT_SIZE + size() * type.getSizeInBytes();
+	return Integer.BYTES + size() * type.getSizeInBytes();
   }
 
   @Override

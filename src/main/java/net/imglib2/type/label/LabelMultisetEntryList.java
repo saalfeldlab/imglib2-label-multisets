@@ -1,8 +1,10 @@
 package net.imglib2.type.label;
 
+import com.google.common.hash.HashFunction;
+import com.google.common.hash.Hashing;
 import net.imglib2.type.label.LabelMultisetType.Entry;
-import org.apache.commons.lang3.builder.HashCodeBuilder;
 
+import java.nio.ByteBuffer;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.Set;
@@ -14,6 +16,10 @@ import java.util.Set;
  */
 public class LabelMultisetEntryList extends MappedObjectArrayList<LabelMultisetEntry, LongMappedAccess> {
 
+	private static final HashFunction LIST_HASH_64 = Hashing.farmHashFingerprint64();
+
+	private static final ThreadLocal<ByteBuffer> HASH_BUFFER = ThreadLocal.withInitial(() -> ByteBuffer.allocate(0));
+
 	public LabelMultisetEntryList() {
 
 		super(LabelMultisetEntry.type);
@@ -21,30 +27,31 @@ public class LabelMultisetEntryList extends MappedObjectArrayList<LabelMultisetE
 
 	@Override public int hashCode() {
 
-		HashCodeBuilder builder = new HashCodeBuilder();
-		int hash1 = 13;
-		int hash2 = 31;
-		int hash = hash1;
-		for (final LabelMultisetEntry e  : this) {
-			builder.append(hash).append(e).append(e.getCount() * hash);
-			/* swap hash1 <==> hash2 */
-			hash = hash1;
-			hash1 = hash2;
-			hash2 = hash;
-			/* set hash to hash1 */
-			hash = hash1;
-    	}
-		return builder.toHashCode();
+		return Long.hashCode(hashWithRef(createRef()));
+	}
+
+	public long hashWithRef(final LabelMultisetEntry ref) {
+
+		final int size = size();
+		final int length = size * (Long.BYTES + Integer.BYTES);
+		ByteBuffer buffer = HASH_BUFFER.get();
+		if (buffer.capacity() < length) {
+			buffer = ByteBuffer.allocate(Math.max(length, 2 * buffer.capacity()));
+			HASH_BUFFER.set(buffer);
+		}
+		buffer.clear();
+		for (int index = 0; index < size; ++index) {
+			get(index, ref);
+			buffer.putLong(ref.getId()).putInt(ref.getCount());
+		}
+		return LIST_HASH_64.hashBytes(buffer.array(), 0, length).asLong();
 	}
 
 	@Override
 	public boolean equals(Object o) {
+
 		if (!(o instanceof LabelMultisetEntryList)) return false;
-		final LabelMultisetEntryList other = (LabelMultisetEntryList)o;
-		if (other.size() != size()) return false;
-		final ComparableLabelMultisetEntryList thisComparable = new ComparableLabelMultisetEntryList(this);
-		final ComparableLabelMultisetEntryList otherComparable = new ComparableLabelMultisetEntryList(other);
-		return thisComparable.compareTo(otherComparable) == 0;
+		return compare(this, (LabelMultisetEntryList)o) == 0;
 	}
 
 	public LabelMultisetEntryList(final int capacity) {
@@ -106,49 +113,43 @@ public class LabelMultisetEntryList extends MappedObjectArrayList<LabelMultisetE
 		return true;
 	}
 
-	/**
-	 * Performs a binary search for entry with
-	 * {@link LabelMultisetEntry#getId()} <tt>id</tt> in the entire list. Note
-	 * that you <b>must</b> {@link #sortById sort} the list before doing a
-	 * search.
-	 *
-	 * @param id the value to search for
-	 * @return the absolute offset in the list of the value, or its negative
-	 * insertion point into the sorted list.
-	 */
+	/// Performs a binary search for entry with
+	/// [LabelMultisetEntry#getId()] `id` in the entire list. Note
+	/// that you **must** [sort][#sortById] the list before doing a
+	/// search.
+	///
+	/// @param id the value to search for
+	/// @return the absolute offset in the list of the value, or its negative
+	/// insertion point into the sorted list.
 	public int binarySearch(final long id) {
 
 		return binarySearch(id, 0, size());
 	}
 
-	/**
-	 * Performs a binary search for entry with
-	 * {@link LabelMultisetEntry#getId()} <tt>id</tt> in the entire list. Note
-	 * that you <b>must</b> {@link #sortById sort} the list before doing a
-	 * search.
-	 *
-	 * @param id  the value to search for
-	 * @param ref the reference used to store the intermediate values while comparing
-	 * @return the absolute offset in the list of the value, or its negative
-	 * insertion point into the sorted list.
-	 */
+	/// Performs a binary search for entry with
+	/// [LabelMultisetEntry#getId()] `id` in the entire list. Note
+	/// that you **must** [sort][#sortById] the list before doing a
+	/// search.
+	///
+	/// @param id  the value to search for
+	/// @param ref the reference used to store the intermediate values while comparing
+	/// @return the absolute offset in the list of the value, or its negative
+	/// insertion point into the sorted list.
 	public int binarySearch(final long id, LabelMultisetEntry ref) {
 
 		return binarySearch(id, 0, size(), ref);
 	}
 
-	/**
-	 * Performs a binary search for entry with
-	 * {@link LabelMultisetEntry#getId()} <tt>id</tt> in the specified range.
-	 * Note that you <b>must</b> {@link #sortById sort} the list or the range
-	 * before doing a search.
-	 *
-	 * @param id        the value to search for
-	 * @param fromIndex the lower boundary of the range (inclusive)
-	 * @param toIndex   the upper boundary of the range (exclusive)
-	 * @return the absolute offset in the list of the value, or its negative
-	 * insertion point into the sorted list.
-	 */
+	/// Performs a binary search for entry with
+	/// [LabelMultisetEntry#getId()] `id` in the specified range.
+	/// Note that you **must** [sort][#sortById] the list or the range
+	/// before doing a search.
+	///
+	/// @param id        the value to search for
+	/// @param fromIndex the lower boundary of the range (inclusive)
+	/// @param toIndex   the upper boundary of the range (exclusive)
+	/// @return the absolute offset in the list of the value, or its negative
+	/// insertion point into the sorted list.
 	public int binarySearch(final long id, final int fromIndex, final int toIndex) {
 
 		if (fromIndex < 0) {
@@ -164,19 +165,17 @@ public class LabelMultisetEntryList extends MappedObjectArrayList<LabelMultisetE
 		return idx;
 	}
 
-	/**
-	 * Performs a binary search for entry with
-	 * {@link LabelMultisetEntry#getId()} <tt>id</tt> in the specified range.
-	 * Note that you <b>must</b> {@link #sortById sort} the list or the range
-	 * before doing a search.
-	 *
-	 * @param id        the value to search for
-	 * @param fromIndex the lower boundary of the range (inclusive)
-	 * @param toIndex   the upper boundary of the range (exclusive)
-	 * @param ref       the reference used to store the intermediate values while comparing
-	 * @return the absolute offset in the list of the value, or its negative
-	 * insertion point into the sorted list.
-	 */
+	/// Performs a binary search for entry with
+	/// [LabelMultisetEntry#getId()] `id` in the specified range.
+	/// Note that you **must** [sort][#sortById] the list or the range
+	/// before doing a search.
+	///
+	/// @param id        the value to search for
+	/// @param fromIndex the lower boundary of the range (inclusive)
+	/// @param toIndex   the upper boundary of the range (exclusive)
+	/// @param ref       the reference used to store the intermediate values while comparing
+	/// @return the absolute offset in the list of the value, or its negative
+	/// insertion point into the sorted list.
 	public int binarySearch(final long id, final int fromIndex, final int toIndex, LabelMultisetEntry ref) {
 
 		if (fromIndex < 0) {
@@ -394,5 +393,67 @@ public class LabelMultisetEntryList extends MappedObjectArrayList<LabelMultisetE
 			}
 		}
 		releaseRef(e1);
+	}
+
+	/// Compare `first` to `second`, results as described in
+	/// [#compareWithRefs(LabelMultisetEntryList, LabelMultisetEntryList, LabelMultisetEntry, LabelMultisetEntry)]
+	///
+	/// Allocates up to 2 [LabelMultisetEntry]s per comparison.
+	/// For more performant comparison logic, provide your own reference and call
+	/// [#compareWithRefs(LabelMultisetEntryList, LabelMultisetEntryList, LabelMultisetEntry, LabelMultisetEntry)].
+	public static int compare(final LabelMultisetEntryList first, final LabelMultisetEntryList second) {
+
+		final LabelMultisetEntry firstRef = first.createRef();
+		final LabelMultisetEntry secondRef = second.createRef();
+		try {
+			return compareWithRefs(first, second, firstRef, secondRef);
+		} finally {
+			first.releaseRef(firstRef);
+			second.releaseRef(secondRef);
+		}
+	}
+
+	/// Compare two [LabelMultisetEntryList]s. Behavior is:
+	///
+	///   - 0 if: have the same size, same ID, same count per ID, and in the same order
+	///   - -1 if:
+	///     - first size < second size OR;
+	///     - first mismatched ID is first < second OR;
+	///     - first mismatched count is first < second
+	///   - 1 if:
+	///     - first size > second size OR;
+	///     - first mismatched ID is first > second OR;
+	///     - first mismatched count is first > second
+	///
+	/// @param first to compare against
+	/// @param second to compare with
+	/// @param firstRef to use during bulk compare operations, to reduce allocation
+	/// @param secondRef to use during bulk compare operations, to reduce allocation
+	public static int compareWithRefs(
+			final LabelMultisetEntryList first,
+			final LabelMultisetEntryList second,
+			final LabelMultisetEntry firstRef,
+			final LabelMultisetEntry secondRef) {
+
+		final int size = first.size();
+
+		/* if different sizes or empty, return result of compare size*/
+		final int sizeCompare = Integer.compare(size, second.size());
+		if (sizeCompare != 0 || size == 0)
+			return sizeCompare;
+
+		for (int i = 0; i < size; i++) {
+			first.get(i, firstRef);
+			second.get(i, secondRef);
+
+			final int idCompare = Long.compare(firstRef.getId(), secondRef.getId());
+			if (idCompare != 0)
+				return idCompare;
+
+			final int countCompare = Integer.compare(firstRef.getCount(), secondRef.getCount());
+			if (countCompare != 0)
+				return countCompare;
+		}
+		return 0;
 	}
 }

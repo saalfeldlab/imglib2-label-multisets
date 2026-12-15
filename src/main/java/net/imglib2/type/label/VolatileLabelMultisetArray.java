@@ -2,6 +2,7 @@ package net.imglib2.type.label;
 
 import net.imglib2.img.basictypeaccess.volatiles.VolatileAccess;
 import net.imglib2.img.basictypeaccess.volatiles.VolatileArrayDataAccess;
+import org.jctools.maps.NonBlockingHashMapLong;
 
 public class VolatileLabelMultisetArray implements VolatileAccess, VolatileArrayDataAccess<VolatileLabelMultisetArray> {
 
@@ -14,6 +15,15 @@ public class VolatileLabelMultisetArray implements VolatileAccess, VolatileArray
   private final LongMappedAccessData listData;
 
   private long listDataUsedSizeInBytes;
+
+	/**
+	 * This does not cache all list offsets for this VLMA, only the list offsets appended since
+	 * this object was created. It will not index existing lists and their offsets on construction.
+	 * It will attempt to re-use list offsets when appending entries. They may duplicate some existing
+	 * lists, but when serializing to disk, they will be de-duplicated anyway. This is just a runtime
+	 * performance optimization to avoid all new data adding duplicate lists per new entry.
+	 */
+	private volatile NonBlockingHashMapLong<Integer> appendedListOffsetsCache = null;
 
   public VolatileLabelMultisetArray(final int numEntities, final boolean isValid, final long[] argMax) {
 
@@ -50,6 +60,76 @@ public class VolatileLabelMultisetArray implements VolatileAccess, VolatileArray
   public void getValue(final int index, final LabelMultisetEntryList ref) {
 
 	ref.referToDataAt(listData, data[index]);
+  }
+
+  void setValue(
+		  final int index,
+		  final LabelMultisetEntryList entries,
+		  final long entriesArgMax,
+		  final LabelMultisetEntry entriesRef,
+		  final LabelMultisetEntryList scratch,
+		  final LabelMultisetEntry scratchRef) {
+
+	getValue(index, scratch);
+	if (LabelMultisetEntryList.compareWithRefs(scratch, entries, scratchRef, entriesRef) != 0)
+	  data[index] = appendedListOffset(entries, entries.hashWithRef(entriesRef), entriesRef, scratch, scratchRef);
+	argMax[index] = entriesArgMax;
+  }
+
+  private int appendedListOffset(
+		  final LabelMultisetEntryList entries,
+		  final long entriesHash,
+		  final LabelMultisetEntry entriesRef,
+		  final LabelMultisetEntryList scratch,
+		  final LabelMultisetEntry scratchRef) {
+
+	{ // for name reuse, no other reason.
+	  final int cachedIdx = listIndexFromAppendCache(entries, entriesHash, scratch, entriesRef, scratchRef);
+	  if (cachedIdx >= 0)
+		return cachedIdx;
+	}
+
+	synchronized (this) {
+	  /* unlikely, but may have been hashed on a different thread since the immediately previous check */
+	  final int cachedIdx = listIndexFromAppendCache(entries, entriesHash, scratch, entriesRef, scratchRef);
+	  if (cachedIdx >= 0)
+		return cachedIdx;
+
+	  /* handle the case when the used size in bytes is 0 or -1  */
+	  final long usedSize = listDataUsedSizeInBytes;
+	  final long offset = Math.max(usedSize < 0 ? listData.size() : usedSize, Integer.BYTES);
+
+	  /* the list grows `listData` itself if it runs out of room */
+	  scratch.createListAt(listData, offset);
+	  scratch.addAll(entries);
+	  listDataUsedSizeInBytes = offset + scratch.getSizeInBytes();
+
+	  final int appendedOffset = Math.toIntExact(offset);
+	  if (appendedListOffsetsCache == null)
+		appendedListOffsetsCache = new NonBlockingHashMapLong<>();
+
+	  appendedListOffsetsCache.put(entriesHash, Integer.valueOf(appendedOffset));
+	  return appendedOffset;
+	}
+  }
+
+  private int listIndexFromAppendCache(
+		  final LabelMultisetEntryList entries,
+		  final long entriesHash,
+		  final LabelMultisetEntryList listRef,
+		  final LabelMultisetEntry firstRef,
+		  final LabelMultisetEntry secondRef) {
+
+	final NonBlockingHashMapLong<Integer> offsets = appendedListOffsetsCache;
+	if (offsets == null)
+	  return -1; //no hash table
+
+	final Integer offset = offsets.get(entriesHash);
+	if (offset == null)
+	  return -1; // no offset at entriesHash
+
+	listRef.referToDataAt(listData, offset);
+	return LabelMultisetEntryList.compareWithRefs(entries, listRef, firstRef, secondRef) == 0 ? offset : -1;
   }
 
   @Override

@@ -1,28 +1,25 @@
 package net.imglib2.type.label;
 
-/**
- * Maps into region of underlying memory area (a primitive array or similar). By
- * {@link MappedAccessData#updateAccess(MappedAccess, long)}, the base offset
- * of this {@link MappedAccess} in the memory area can be set. Values of
- * different types can be read or written at (byte) offsets relative to the
- * current base offset. For example {@code putLong( 42l, 2 )} would put write
- * the {@code long} value 42 into the bytes 2 ... 10 relative to the current
- * base offset.
- *
- * <p>
- * This is used to build imglib2-like proxy objects that map into primitive
- * arrays.
- *
- * <p>
- * Note: The method for updating the base offset
- * {@link MappedAccessData#updateAccess(MappedAccess, long)}} needs to be in
- * the {@link MappedAccessData}, not here. This is because data might be split
- * up into several {@link MappedAccessData MappedElementArrays}, in which case
- * the reference to the memory area must be updated in addition to the base
- * offset.
- *
- * @author Tobias Pietzsch &gt;tobias.pietzsch@gmail.com&lt;
- */
+/// Maps into region of underlying memory area (a primitive array or similar). By
+/// [MappedAccessData#updateAccess(MappedAccess, long)], the base offset
+/// of this [MappedAccess] in the memory area can be set. Values of
+/// different types can be read or written at (byte) offsets relative to the
+/// current base offset. For example `putLong( 42l, 2 )` would put write
+/// the `long` value 42 into the bytes 2 ... 10 relative to the current
+/// base offset.
+///
+/// This is used to build imglib2-like proxy objects that map into primitive
+/// arrays.
+///
+/// Note: The method for updating the base offset
+/// [MappedAccessData#updateAccess(MappedAccess, long)] needs to be in
+/// the [MappedAccessData], not here. This is because data might be split
+/// up into several [MappedElementArrays][MappedAccessData], in which case
+/// the reference to the memory area must be updated in addition to the base
+/// offset.
+///
+/// @author Tobias Pietzsch <tobias.pietzsch@gmail.com>
+
 public interface MappedAccess<T extends MappedAccess<T>> {
 
 	void putByte(final byte value, final int offset);

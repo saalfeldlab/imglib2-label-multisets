@@ -3,23 +3,26 @@ package net.imglib2.type.label;
 class ComparableLabelMultisetEntryList extends LabelMultisetEntryList implements Comparable<LabelMultisetEntryList> {
 
 	private final LabelMultisetEntry ref;
+	private final LabelMultisetEntry refTwo;
 
 	ComparableLabelMultisetEntryList() {
-		this(new LabelMultisetEntry());
+		this(new LabelMultisetEntry(), new LabelMultisetEntry());
 	}
 
-	ComparableLabelMultisetEntryList(final LabelMultisetEntry ref) {
+	ComparableLabelMultisetEntryList(final LabelMultisetEntry ref, final LabelMultisetEntry refTwo) {
 
 		this.ref = ref;
+		this.refTwo = refTwo;
 	}
 
 	ComparableLabelMultisetEntryList(final LabelMultisetEntryList list) {
-		this(list, new LabelMultisetEntry());
+		this(list, new LabelMultisetEntry(), new LabelMultisetEntry());
 
 	}
-	ComparableLabelMultisetEntryList(final LabelMultisetEntryList list, final LabelMultisetEntry ref) {
+	ComparableLabelMultisetEntryList(final LabelMultisetEntryList list, final LabelMultisetEntry ref, final LabelMultisetEntry refTwo) {
 
 		this.ref = ref;
+		this.refTwo = refTwo;
 		referToDataAt(list.data, list.getBaseOffset());
 	}
 
@@ -28,31 +31,15 @@ class ComparableLabelMultisetEntryList extends LabelMultisetEntryList implements
 		return ref;
 	}
 
+	/// Compare `this` to `o`, results as described in
+	/// [#compareWithRefs(LabelMultisetEntryList, LabelMultisetEntryList, LabelMultisetEntry, LabelMultisetEntry)]
+	///
+	/// For more allocation control, provide your own references and call
+	/// [#compareWithRefs(LabelMultisetEntryList, LabelMultisetEntryList, LabelMultisetEntry, LabelMultisetEntry)].
+	///
+	/// This method is not thread-safe over the same instance.
 	@Override public int compareTo(LabelMultisetEntryList o) {
 
-		final int size = size();
-
-		/* if different sizes or empty, return result of compare size*/
-		final int sizeCompare = Integer.compare(size, o.size());
-		if (sizeCompare != 0 || size == 0)
-			return sizeCompare;
-
-		final RefIterator<LabelMultisetEntry> thisIter = iterator();
-		final RefIterator<LabelMultisetEntry> otherIter = o.iterator();
-
-		for (int i = 0; i < size; i++) {
-			final LabelMultisetEntry thisNext = thisIter.next();
-			final LabelMultisetEntry otherNext = otherIter.next();
-
-			final int idCompare = Long.compare(thisNext.getId(), otherNext.getId());
-			if (idCompare != 0)
-				return idCompare;
-
-			final int countCompare = Integer.compare(thisNext.getCount(), otherNext.getCount());
-			if (countCompare != 0)
-				return countCompare;
-		}
-
-		return 0;
+		return compareWithRefs(this, o, ref, refTwo);
 	}
 }
