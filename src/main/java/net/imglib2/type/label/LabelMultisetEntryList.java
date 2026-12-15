@@ -1,8 +1,10 @@
 package net.imglib2.type.label;
 
+import com.google.common.hash.HashFunction;
+import com.google.common.hash.Hashing;
 import net.imglib2.type.label.LabelMultisetType.Entry;
-import org.apache.commons.lang3.builder.HashCodeBuilder;
 
+import java.nio.ByteBuffer;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.Set;
@@ -14,6 +16,10 @@ import java.util.Set;
  */
 public class LabelMultisetEntryList extends MappedObjectArrayList<LabelMultisetEntry, LongMappedAccess> {
 
+	private static final HashFunction LIST_HASH_64 = Hashing.farmHashFingerprint64();
+
+	private static final ThreadLocal<ByteBuffer> HASH_BUFFER = ThreadLocal.withInitial(() -> ByteBuffer.allocate(0));
+
 	public LabelMultisetEntryList() {
 
 		super(LabelMultisetEntry.type);
@@ -21,20 +27,24 @@ public class LabelMultisetEntryList extends MappedObjectArrayList<LabelMultisetE
 
 	@Override public int hashCode() {
 
-		HashCodeBuilder builder = new HashCodeBuilder();
-		int hash1 = 13;
-		int hash2 = 31;
-		int hash = hash1;
-		for (final LabelMultisetEntry e  : this) {
-			builder.append(hash).append(e).append(e.getCount() * hash);
-			/* swap hash1 <==> hash2 */
-			hash = hash1;
-			hash1 = hash2;
-			hash2 = hash;
-			/* set hash to hash1 */
-			hash = hash1;
-    	}
-		return builder.toHashCode();
+		return Long.hashCode(hashWithRef(createRef()));
+	}
+
+	public long hashWithRef(final LabelMultisetEntry ref) {
+
+		final int size = size();
+		final int length = size * (Long.BYTES + Integer.BYTES);
+		ByteBuffer buffer = HASH_BUFFER.get();
+		if (buffer.capacity() < length) {
+			buffer = ByteBuffer.allocate(Math.max(length, 2 * buffer.capacity()));
+			HASH_BUFFER.set(buffer);
+		}
+		buffer.clear();
+		for (int index = 0; index < size; ++index) {
+			get(index, ref);
+			buffer.putLong(ref.getId()).putInt(ref.getCount());
+		}
+		return LIST_HASH_64.hashBytes(buffer.array(), 0, length).asLong();
 	}
 
 	@Override
